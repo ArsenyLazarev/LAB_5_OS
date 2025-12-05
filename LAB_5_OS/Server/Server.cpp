@@ -1,190 +1,200 @@
-//#include <iostream>
+#include "ThreadSafeEmployees.h"
 #include <stdio.h>
 #include <windows.h>
+#include <iostream>
+#include <memory>
 
 using namespace std;
 
-struct Employee {
-	int num;
-	char name[10];
-	double hours;
-};
-
-Employee* emps;
+std::unique_ptr<ThreadSafeEmployees> employees_db;
 int empsNum;
-HANDLE hSemaphore, hMutex;
-int readerCount = 0;
 
 DWORD WINAPI InstanceThread(LPVOID param) {
-	HANDLE hPipe = (HANDLE)param;
-	int empNum, fEmpNum;
-	char command[20] = "";
-	DWORD dwBytesRead, dwBytesWrote;
-	BOOL fSuccess = FALSE;
-	bool found = false;
-	while (true) {
-		fSuccess = ReadFile(hPipe, &command, sizeof(command), &dwBytesRead, NULL);
-		if (!fSuccess || dwBytesRead == 0) {
-			if (GetLastError() == ERROR_BROKEN_PIPE)
-				printf("InstanceThread: client disonnected.\n");
-			else
-				printf("IntanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
-			break;
-		}
+    HANDLE hPipe = (HANDLE)param;
+    int empNum;
+    char command[20] = "";
+    DWORD dwBytesRead, dwBytesWrote;
+    BOOL fSuccess = FALSE;
 
-		if (strcmp(command, "read") == 0) {
-			WaitForSingleObject(hMutex, INFINITE);
-			readerCount++;
-			if (readerCount == 1)
-				WaitForSingleObject(hSemaphore, INFINITE);
-			ReleaseMutex(hMutex);
+    while (true) {
+        fSuccess = ReadFile(hPipe, &command, sizeof(command), &dwBytesRead, NULL);
+        if (!fSuccess || dwBytesRead == 0) {
+            if (GetLastError() == ERROR_BROKEN_PIPE)
+                printf("InstanceThread: client disconnected.\n");
+            else
+                printf("InstanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
+            break;
+        }
 
-			fSuccess = ReadFile(hPipe, &empNum, sizeof(empNum), &dwBytesRead, NULL);
-			if (!fSuccess || dwBytesRead == 0) {
-				printf("InstanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
-				break;
-			}
+        if (strcmp(command, "read") == 0) {
+           
+            fSuccess = ReadFile(hPipe, &empNum, sizeof(empNum), &dwBytesRead, NULL);
+            if (!fSuccess || dwBytesRead == 0) {
+                printf("InstanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
+                break;
+            }
 
-			found = false;
-			for (int i = 0; i < empsNum; i++) {
-				if (emps[i].num == empNum) {
-					found = true;
-					fEmpNum = i;
-				}
-			}
+            Employee emp;
+            bool found = employees_db->read_employee(empNum, emp);
 
-			fSuccess = WriteFile(hPipe, &found, sizeof(bool), &dwBytesWrote, NULL);
-			if (!fSuccess || dwBytesWrote == 0) {
-				printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
-				break;
-			}
+            fSuccess = WriteFile(hPipe, &found, sizeof(bool), &dwBytesWrote, NULL);
+            if (!fSuccess || dwBytesWrote == 0) {
+                printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
+                break;
+            }
 
-			if (found) {
-				fSuccess = WriteFile(hPipe, &emps[fEmpNum], sizeof(Employee), &dwBytesWrote, NULL);
-				if (!fSuccess || dwBytesWrote == 0) {
-					printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
-					break;
-				}
-			}
+            if (found) {
+                fSuccess = WriteFile(hPipe, &emp, sizeof(Employee), &dwBytesWrote, NULL);
+                if (!fSuccess || dwBytesWrote == 0) {
+                    printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
+                    break;
+                }
+            }
+        }
+        else if (strcmp(command, "write") == 0) {
+   
+            fSuccess = ReadFile(hPipe, &empNum, sizeof(empNum), &dwBytesRead, NULL);
+            if (!fSuccess || dwBytesRead == 0) {
+                printf("InstanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
+                break;
+            }
 
-			WaitForSingleObject(hMutex, INFINITE);
-			readerCount--;
-			if (readerCount == 0)
-				ReleaseSemaphore(hSemaphore, 1, NULL);
-			ReleaseMutex(hMutex);
-		}
-		else if (strcmp(command, "write") == 0) {
-			WaitForSingleObject(hSemaphore, INFINITE);
-			fSuccess = ReadFile(hPipe, &empNum, sizeof(empNum), &dwBytesRead, NULL);
-			if (!fSuccess || dwBytesRead == 0) {
-				printf("InstanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
-				break;
-			}
+            Employee current_emp;
+            bool found = employees_db->read_employee(empNum, current_emp);
 
-			found = false;
-			for (int i = 0; i < empsNum; i++) {
-				if (emps[i].num == empNum) {
-					found = true;
-					fEmpNum = i;
-				}
-			}
+            fSuccess = WriteFile(hPipe, &found, sizeof(bool), &dwBytesWrote, NULL);
+            if (!fSuccess || dwBytesWrote == 0) {
+                printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
+                break;
+            }
 
-			fSuccess = WriteFile(hPipe, &found, sizeof(bool), &dwBytesWrote, NULL);
-			if (!fSuccess || dwBytesWrote == 0) {
-				printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
-				break;
-			}
+            if (found) {
+  
+                fSuccess = WriteFile(hPipe, &current_emp, sizeof(Employee), &dwBytesWrote, NULL);
+                if (!fSuccess || dwBytesWrote == 0) {
+                    printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
+                    break;
+                }
 
-			if (found) {
-				fSuccess = WriteFile(hPipe, &emps[fEmpNum], sizeof(Employee), &dwBytesWrote, NULL);
-				if (!fSuccess || dwBytesWrote == 0) {
-					printf("InstanceThread: WriteFile failed, GLE: %d.\n", GetLastError());
-					break;
-				}
+                Employee modified_emp;
+                fSuccess = ReadFile(hPipe, &modified_emp, sizeof(Employee), &dwBytesRead, NULL);
+                if (!fSuccess || dwBytesRead == 0) {
+                    printf("InstanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
+                    break;
+                }
 
-				fSuccess = ReadFile(hPipe, &emps[fEmpNum], sizeof(Employee), &dwBytesRead, NULL);
-				if (!fSuccess || dwBytesRead == 0) {
-					printf("InstanceThread: ReadFile failed, GLE: %d.\n", GetLastError());
-					break;
-				}
-			}
+                employees_db->write_employee(empNum, modified_emp);
+            }
+        }
+        else if (strcmp(command, "exit") == 0) {
+            break;
+        }
+    }
 
-			ReleaseSemaphore(hSemaphore, 1, NULL);
-		}
-	}
-
-	DisconnectNamedPipe(hPipe);
-	CloseHandle(hPipe);
-	printf("Thread ended his work.\n");
-	return 1;
+    DisconnectNamedPipe(hPipe);
+    CloseHandle(hPipe);
+    printf("Thread ended his work.\n");
+    return 1;
 }
 
 int main()
 {
-	PROCESS_INFORMATION pi;
-	STARTUPINFO cb;
-	wchar_t commandLine[] = L"Client.exe";
-	int clientsNum, readerCount = 0;
+    PROCESS_INFORMATION pi;
+    STARTUPINFO si = { sizeof(si) };
+    wchar_t commandLine[] = L"Client.exe";
+    int clientsNum;
 
-	printf("Type number of employees: ");
-	scanf_s("%d", &empsNum);
-	emps = new Employee[empsNum];
+    printf("Type number of employees: ");
+    scanf_s("%d", &empsNum);
 
-	printf("Type your employees (num, name, hours):\n");
-	for (int i = 0; i < empsNum; i++) {
-		printf("%d)", i + 1);
-		scanf_s("%d %s %lf", &emps[i].num, &emps[i].name, 20, &emps[i].hours);
-	}
+    employees_db = std::make_unique<ThreadSafeEmployees>();
 
-	printf("Type number of clients: ");
-	scanf_s("%d", &clientsNum);
+    printf("Type your employees (num, name, hours):\n");
+    for (int i = 0; i < empsNum; i++) {
+        Employee emp;
+        printf("%d) ", i + 1);
 
-	hSemaphore = CreateSemaphore(NULL, 1, clientsNum, L"WriteSempahore");
-	hMutex = CreateMutex(NULL, FALSE, L"SyncMutex");
+        scanf_s("%d", &emp.num);
+        scanf_s("%9s", emp.name, (unsigned)_countof(emp.name));
+        scanf_s("%lf", &emp.hours);
 
-	HANDLE hPipe;
-	HANDLE* hThreads;
-	hThreads = new HANDLE[clientsNum];
-	DWORD dwThreadId;
-	for (int i = 0; i < clientsNum; i++) {
-		hPipe = CreateNamedPipe(
-			L"\\\\.\\pipe\\server_pipe",
-			PIPE_ACCESS_DUPLEX,
-			PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
-			clientsNum, 0, 0,
-			INFINITE,
-			NULL);
-		if (hPipe == INVALID_HANDLE_VALUE) {
-			printf("Pipe %d creation failed, GLE: %d.\n", i + 1, GetLastError());
-			return -1;
-		}
+        employees_db->add_employee(emp);
+    }
 
-		ZeroMemory(&cb, sizeof(STARTUPINFO));
-		cb.cb = sizeof(STARTUPINFO);
-		if (!CreateProcess(NULL, commandLine, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
-			NULL, NULL, &cb, &pi)) {
-			printf("Process %d creation failed.\n", i + 1);
-			break;
-		}
-		CloseHandle(pi.hThread);
-		CloseHandle(pi.hProcess);
+    printf("\nCreated file contents:\n");
+    auto all_emps = employees_db->get_all();
+    for (const auto& emp : all_emps) {
+        printf("%d %s %.2lf\n", emp.num, emp.name, emp.hours);
+    }
 
-		if (ConnectNamedPipe(hPipe, NULL)) {
-			printf("Client %d connected.\n", i + 1);
-			hThreads[i] = CreateThread(NULL, 0, InstanceThread, (LPVOID)hPipe, 0, &dwThreadId);
-			if (hThreads[i] == 0) {
-				printf("Thread %d creation failed.\n", i + 1);
-				return -1;
-			}
-		}
-		else {
-			CloseHandle(hPipe);
-		}
-	}
+    printf("\nType number of clients: ");
+    scanf_s("%d", &clientsNum);
 
-	WaitForMultipleObjects(clientsNum, hThreads, TRUE, INFINITE);
-	for (int i = 0; i < clientsNum; i++) {
-		CloseHandle(hThreads[i]);
-	}
-	return 0;
+    HANDLE hPipe;
+    HANDLE* hThreads = new HANDLE[clientsNum];
+    DWORD dwThreadId;
+
+    for (int i = 0; i < clientsNum; i++) {
+        hPipe = CreateNamedPipe(
+            L"\\\\.\\pipe\\server_pipe",
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+            clientsNum,
+            1024,  
+            1024,  
+            0,     
+            NULL);
+
+        if (hPipe == INVALID_HANDLE_VALUE) {
+            printf("Pipe %d creation failed, GLE: %d.\n", i + 1, GetLastError());
+            delete[] hThreads;
+            return -1;
+        }
+
+        if (!CreateProcess(NULL, commandLine, NULL, NULL, FALSE,
+            CREATE_NEW_CONSOLE, NULL, NULL, &si, &pi)) {
+            printf("Process %d creation failed.\n", i + 1);
+            CloseHandle(hPipe);
+            continue;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+
+        if (ConnectNamedPipe(hPipe, NULL)) {
+            printf("Client %d connected.\n", i + 1);
+            hThreads[i] = CreateThread(NULL, 0, InstanceThread, (LPVOID)hPipe, 0, &dwThreadId);
+            if (hThreads[i] == NULL) {
+                printf("Thread %d creation failed.\n", i + 1);
+                CloseHandle(hPipe);
+            }
+        }
+        else {
+            CloseHandle(hPipe);
+        }
+    }
+
+
+    WaitForMultipleObjects(clientsNum, hThreads, TRUE, INFINITE);
+
+
+    for (int i = 0; i < clientsNum; i++) {
+        if (hThreads[i] != NULL) {
+            CloseHandle(hThreads[i]);
+        }
+    }
+    delete[] hThreads;
+
+
+    printf("\nModified file contents:\n");
+    all_emps = employees_db->get_all();
+    for (const auto& emp : all_emps) {
+        printf("%d %s %.2lf\n", emp.num, emp.name, emp.hours);
+    }
+
+
+    printf("\nType 'exit' to finish server: ");
+    char cmd[10];
+    scanf_s("%s", cmd, (unsigned)_countof(cmd));
+
+    return 0;
 }
